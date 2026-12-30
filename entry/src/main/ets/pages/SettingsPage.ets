@@ -13,6 +13,7 @@ struct SettingsPage {
   @State innerAuthority: string = '';
   @State secret: string = '';
   @State caPath: string = '';
+  @State importingCa: boolean = false;
   @State testing: boolean = false;
   @State testResult: string = '';
   @State showSecret: boolean = false;
@@ -28,23 +29,31 @@ struct SettingsPage {
 
   /** 选择 CA 证书文件并复制到 App 沙箱 */
   async pickCa(): Promise<void> {
+    this.importingCa = true;
     try {
       const documentPicker = new picker.DocumentViewPicker(this.context);
       const uris = await documentPicker.select({ maxSelectNumber: 1 });
       if (uris.length === 0) {
         return;
       }
-      const srcUri = uris[0];
-      const srcFile = fs.openSync(srcUri, fs.OpenMode.READ_ONLY);
-      const dstPath = this.context.filesDir + '/dsh-ca.crt';
-      const dstFile = fs.openSync(dstPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.copyFileSync(srcFile.fd, dstFile.fd);
-      fs.closeSync(srcFile);
-      fs.closeSync(dstFile);
+      const dstPath: string = this.context.filesDir + '/dsh-ca.crt';
+      const srcFile: fs.File = await fs.open(uris[0], fs.OpenMode.READ_ONLY);
+      try {
+        const dstFile: fs.File = await fs.open(dstPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        try {
+          await fs.copyFile(srcFile.fd, dstFile.fd);
+        } finally {
+          await fs.close(dstFile);
+        }
+      } finally {
+        await fs.close(srcFile);
+      }
       this.caPath = dstPath;
       promptAction.showToast({ message: '证书已导入' });
     } catch (e) {
       promptAction.showToast({ message: '导入失败：' + (e as Error).message });
+    } finally {
+      this.importingCa = false;
     }
   }
 
@@ -168,6 +177,7 @@ struct SettingsPage {
                 .fontColor(this.caPath !== '' ? '#00a650' : '#999999')
                 .layoutWeight(1)
               Button('选择')
+                .enabled(!this.importingCa)
                 .fontSize(13)
                 .buttonStyle(ButtonStyleMode.TEXTUAL)
                 .onClick(() => {
@@ -175,6 +185,7 @@ struct SettingsPage {
                 })
               if (this.caPath !== '') {
                 Button('清除')
+                  .enabled(!this.importingCa)
                   .fontSize(13)
                   .buttonStyle(ButtonStyleMode.TEXTUAL)
                   .fontColor('#e0342a')
@@ -192,7 +203,7 @@ struct SettingsPage {
           Button(this.testing ? '测试中…' : '保存并测试连接')
             .width('100%')
             .height(44)
-            .enabled(!this.testing)
+            .enabled(!this.testing && !this.importingCa)
             .onClick(() => {
               this.saveAndTest();
             })

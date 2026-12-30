@@ -723,9 +723,10 @@ struct ChatPage {
   /** 读取图片、按最长边 1800 缩放并压缩成 JPEG base64 */
   async compressImage(uri: string): Promise<string> {
     let file: fs.File | null = null;
+    let source: image.ImageSource | null = null;
     try {
-      file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-      const source = image.createImageSource(file.fd);
+      file = await fs.open(uri, fs.OpenMode.READ_ONLY);
+      source = image.createImageSource(file.fd);
       const info = await source.getImageInfo();
       let width = info.size.width;
       let height = info.size.height;
@@ -740,20 +741,34 @@ struct ChatPage {
       const opts: image.InitializationOptions = {
         size: size,
       };
-      const pixelMap = await source.createPixelMap(opts);
-      const packer = image.createImagePacker();
-      const packOpts: image.PackingOption = {
-        format: 'image/jpeg',
-        quality: 88,
-      };
-      const buf = await packer.packToData(pixelMap, packOpts);
-      pixelMap.release();
-      return new util.Base64Helper().encodeToStringSync(new Uint8Array(buf));
+      const pixelMap: image.PixelMap = await source.createPixelMap(opts);
+      let buf: ArrayBuffer;
+      try {
+        const packer: image.ImagePacker = image.createImagePacker();
+        try {
+          const packOpts: image.PackingOption = {
+            format: 'image/jpeg',
+            quality: 88,
+          };
+          buf = await packer.packToData(pixelMap, packOpts);
+        } finally {
+          await packer.release();
+        }
+      } finally {
+        await pixelMap.release();
+      }
+      return await new util.Base64Helper().encodeToString(new Uint8Array(buf));
     } catch (e) {
       return '';
     } finally {
-      if (file !== null) {
-        fs.closeSync(file);
+      try {
+        if (source !== null) {
+          await source.release();
+        }
+      } finally {
+        if (file !== null) {
+          await fs.close(file);
+        }
       }
     }
   }
